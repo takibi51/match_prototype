@@ -296,7 +296,19 @@
                     </div>
                 </div>
 
-                <!-- AI提案の求人表示エリア -->
+                <!-- 紐付け後に表示される求人一覧 -->
+                <div class="card" id="interviewJobListCard" style="display: none; margin-bottom: var(--space-6);">
+                    <div class="card-header">
+                        <span class="card-title">💼 マッチする求人一覧</span>
+                        <span class="text-muted" id="interviewJobListCount"
+                            style="font-size: var(--font-size-sm);"></span>
+                    </div>
+                    <div class="card-body" id="interviewJobListContent">
+                        <!-- 求人カードがここに挿入される -->
+                    </div>
+                </div>
+
+                <!-- AI提案の求人表示エリア（個別詳細表示用） -->
                 <div class="card" id="interviewSuggestedJobCard" style="display: none;">
                     <div class="card-header">
                         <span class="card-title">💼 AIが提案した求人</span>

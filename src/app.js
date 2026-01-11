@@ -959,23 +959,16 @@ function updateQuickActionsForTab(tabId) {
     const presets = typeof SettingsManager !== 'undefined' ? SettingsManager.getAiPresetsForTab(tabId) : null;
 
     if (tabId === 'job-search') {
-        if (presets && presets.length > 0) {
-            quickActions.innerHTML = presets.map((p, i) =>
-                `<button class="quick-action-btn" data-action="job-preset-${i}">${p}</button>`
-            ).join('');
-        } else {
-            quickActions.innerHTML = `
-                <button class="quick-action-btn" data-action="job-wide-search">
-                    🔍 可能性のある経験がある候補者を広く検索して
-                </button>
-                <button class="quick-action-btn" data-action="job-culture-match">
-                    💫 カルチャーマッチしそうな候補者を検索して
-                </button>
-                <button class="quick-action-btn" data-action="job-experience-3plus">
-                    📈 経験が3年以上の候補者のみ検索して
-                </button>
-            `;
-        }
+        // SettingsManagerからプリセットを取得（カスタム設定 or デフォルト）
+        const jobPresets = presets && presets.length > 0 ? presets :
+            (typeof SettingsManager !== 'undefined' ? SettingsManager.getDefaultSettings().aiPresets.jobSearch : [
+                '💬 コミュニケーション能力が高い人だけ表示',
+                '💪 メンタルが強い人だけ表示',
+                '🚀 ベンチャーマインドが強い人だけ表示'
+            ]);
+        quickActions.innerHTML = jobPresets.map((p, i) =>
+            `<button class="quick-action-btn" data-action="job-preset-${i}">${p}</button>`
+        ).join('');
     } else if (tabId === 'interview') {
         if (presets && presets.length > 0) {
             quickActions.innerHTML = presets.map((p, i) =>
@@ -2168,6 +2161,44 @@ function getPopularSkills(candidates) {
 }
 
 async function handleQuickAction(action) {
+    // カスタムプリセット（Settings Drawerで設定）への対応
+    const presetMatch = action.match(/^(should|job|interview|proposals)-preset-(\d+)$/);
+    if (presetMatch) {
+        const [, tabType, indexStr] = presetMatch;
+        const index = parseInt(indexStr);
+        const tabKey = tabType === 'should' ? 'candidateSearch' :
+            tabType === 'job' ? 'jobSearch' :
+                tabType === 'interview' ? 'interview' : 'proposals';
+        const presets = typeof SettingsManager !== 'undefined' ? SettingsManager.getAiPresetsForTab(tabKey) : [];
+
+        if (presets && presets[index]) {
+            const presetText = presets[index];
+            addChatMessage('user', presetText);
+
+            // 各タブに応じた処理
+            if (tabType === 'interview') {
+                const response = await handleInterviewAiChat(presetText);
+                addChatMessage('ai', response);
+            } else if (tabType === 'proposals') {
+                const response = await handleProposalsAiChat(presetText);
+                addChatMessage('ai', response);
+            } else if (tabType === 'job') {
+                // 求人タブでは検索条件として処理
+                if (state.selectedJob) {
+                    state.shouldConditions = [presetText];
+                    renderJobCandidates();
+                    addChatMessage('ai', `「${presetText}」の条件で【${state.selectedJob.title}】にマッチする候補者を検索しました。\n\n左の一覧をご確認ください。さらに条件を追加したい場合はお声がけください！`);
+                } else {
+                    addChatMessage('ai', '先に求人を選択してください。求人を選択すると、その条件に合った候補者を検索できます。');
+                }
+            } else {
+                // 候補者検索タブ - 自然な会話形式で検索
+                await processAIConversation(presetText);
+            }
+            return;
+        }
+    }
+
     // Should条件チップの処理
     if (action.startsWith('should-')) {
         const conditionMap = {
@@ -2291,14 +2322,14 @@ function renderSearchHistory() {
     }
 
     container.innerHTML = `
-    < span style = "font-size: var(--font-size-xs); color: var(--text-muted); margin-right: var(--space-2);" > 保存済み:</span >
+        <span style="font-size: var(--font-size-xs); color: var(--text-muted); margin-right: var(--space-2);">保存済み:</span>
         ${state.savedViews.slice(-5).map(v => `
             <button class="example-chip saved-view-chip" data-id="${v.id}" style="font-size: var(--font-size-xs);">
                 ${escapeHtml(v.name)}
             </button>
         `).join('')
         }
-`;
+    `;
 
     container.querySelectorAll('.saved-view-chip').forEach(btn => {
         btn.addEventListener('click', () => restoreSearchCondition(btn.dataset.id));
@@ -2886,13 +2917,13 @@ function searchInterviewCandidates() {
     }
 
     container.innerHTML = matched.map(c => `
-    < div class="interview-candidate-item" data - key="${c.candidateKey}"
-style = "display: flex; align-items: center; gap: var(--space-3); padding: var(--space-2); cursor: pointer; border-radius: var(--radius-md); transition: background 0.2s;"
-onmouseover = "this.style.background='var(--bg-surface-elevated)'" onmouseout = "this.style.background='transparent'" >
+        <div class="interview-candidate-item" data-key="${c.candidateKey}"
+            style="display: flex; align-items: center; gap: var(--space-3); padding: var(--space-2); cursor: pointer; border-radius: var(--radius-md); transition: background 0.2s;"
+            onmouseover="this.style.background='var(--bg-surface-elevated)'" onmouseout="this.style.background='transparent'">
             <span class="chip chip-primary">${escapeHtml(c.name)}</span>
             <span style="font-size: var(--font-size-sm); color: var(--text-secondary);">${escapeHtml(c.jobType)} ・ ${c.experience}</span>
             <span style="font-size: var(--font-size-xs); color: var(--text-muted);">${(c.hardSkills || []).slice(0, 2).join(', ')}</span>
-        </div >
+        </div>
     `).join('');
 
     container.querySelectorAll('.interview-candidate-item').forEach(item => {
@@ -2927,10 +2958,12 @@ function linkInterviewCandidate(candidateKey) {
 // 紐付け解除
 function unlinkInterviewCandidate() {
     interviewState.linkedCandidate = null;
+    interviewState.suggestedJobs = [];
     document.getElementById('interviewCandidateSearch').style.display = 'block';
     document.getElementById('interviewCandidateSearch').value = '';
     document.getElementById('linkedCandidate').style.display = 'none';
-    document.getElementById('interviewJobCards')?.remove();
+    document.getElementById('interviewJobListCard').style.display = 'none';
+    document.getElementById('interviewSuggestedJobCard').style.display = 'none';
     addChatMessage('ai', '候補者の紐付けを解除しました。');
 }
 
@@ -2964,12 +2997,12 @@ async function runInterviewAnalysis(action) {
 
     // タグ表示
     document.getElementById('interviewTags').innerHTML = result.tags.map(tag =>
-        `< span class="chip chip-primary" > ${escapeHtml(tag)}</span > `
+        `<span class="chip chip-primary">${escapeHtml(tag)}</span>`
     ).join('');
 
     // レポート表示
     document.getElementById('interviewAnalysisContent').innerHTML =
-        `< div id = "interviewReportBody" style = "white-space: pre-wrap;" > ${escapeHtml(result.fullReport)}</div > `;
+        `<div id="interviewReportBody" style="white-space: pre-wrap;">${escapeHtml(result.fullReport)}</div>`;
 
     addChatMessage('ai', `解析が完了しました！\n\n📊 ${result.tags.length} 個のマッチングタグを抽出\n💼 この候補者にマッチする求人を右のAIパートナーからご確認ください。`);
 
@@ -3148,14 +3181,64 @@ function updateInterviewJobSuggestions() {
 
     interviewState.suggestedJobs = matchedJobs;
 
+    // メインカラムに求人一覧を表示
+    renderInterviewJobList(matchedJobs);
+
     // チャットに最初の3件を表示
     if (matchedJobs.length > 0) {
         const jobListHtml = matchedJobs.slice(0, 3).map((j, i) =>
-            `${i + 1}. ${j.title}（${j.company}）- マッチ度: ${j.candidateMatchScore}% `
+            `${i + 1}. ${j.title}（${j.company}）- マッチ度: ${j.candidateMatchScore}%`
         ).join('\n');
 
-        addChatMessage('ai', `${candidate.name}さんにマッチする求人を${matchedJobs.length} 件見つけました：\n\n${jobListHtml} \n\n💡 「1番目の求人を詳しく」「この求人で提案して」などとお聞きください。`);
+        addChatMessage('ai', `${candidate.name}さんにマッチする求人を${matchedJobs.length}件見つけました：\n\n${jobListHtml}\n\n💡 求人の詳細は下の一覧から確認できます。並び替えや絞り込みのご相談も承ります。`);
     }
+}
+
+// メインカラムに求人一覧を表示
+function renderInterviewJobList(jobs, highlightMessage = null) {
+    const card = document.getElementById('interviewJobListCard');
+    const content = document.getElementById('interviewJobListContent');
+    const countEl = document.getElementById('interviewJobListCount');
+
+    if (!card || !content) return;
+
+    if (!jobs || jobs.length === 0) {
+        card.style.display = 'none';
+        return;
+    }
+
+    card.style.display = 'block';
+    countEl.textContent = `${jobs.length}件`;
+
+    content.innerHTML = (highlightMessage ? `<p style="margin-bottom: var(--space-3); color: var(--color-accent-teal); font-size: var(--font-size-sm);">💡 ${escapeHtml(highlightMessage)}</p>` : '') +
+        jobs.map((job, idx) => `
+        <div class="interview-job-item" data-job-key="${job.jobKey}" style="display: flex; align-items: center; gap: var(--space-3); padding: var(--space-3); margin-bottom: var(--space-2); background: var(--bg-surface); border-radius: var(--radius-md); cursor: pointer; transition: background 0.2s;" onmouseover="this.style.background='var(--bg-surface-elevated)'" onmouseout="this.style.background='var(--bg-surface)'">
+            <div style="flex: 1;">
+                <div style="display: flex; align-items: center; gap: var(--space-2); margin-bottom: var(--space-1);">
+                    <span style="font-weight: var(--font-weight-semibold);">${idx + 1}. ${escapeHtml(job.title)}</span>
+                    ${job.isUrgent ? '<span class="badge badge-star" style="font-size: var(--font-size-xs);">🔥 急募</span>' : ''}
+                </div>
+                <p style="font-size: var(--font-size-sm); color: var(--text-secondary); margin-bottom: var(--space-1);">${escapeHtml(job.company)}</p>
+                <div style="display: flex; gap: var(--space-2); flex-wrap: wrap;">
+                    <span class="chip" style="font-size: var(--font-size-xs);">💰 ${job.conditions?.salary || '-'}</span>
+                    <span class="chip" style="font-size: var(--font-size-xs);">${job.conditions?.remote ? '🏠 リモート可' : '🏢 出社'}</span>
+                </div>
+            </div>
+            <div style="text-align: center; min-width: 60px;">
+                <div class="badge-score" style="font-size: 1rem;">${job.candidateMatchScore || 80}%</div>
+                <p style="font-size: var(--font-size-xs); color: var(--text-muted);">マッチ度</p>
+            </div>
+        </div>
+    `).join('');
+
+    // クリックイベント
+    content.querySelectorAll('.interview-job-item').forEach(item => {
+        item.addEventListener('click', () => {
+            const jobKey = item.dataset.jobKey;
+            const job = jobs.find(j => j.jobKey === jobKey);
+            if (job) displaySuggestedJobInMain(job);
+        });
+    });
 }
 
 // 面談タブ用のクイックアクション処理
@@ -3204,12 +3287,20 @@ function handleInterviewQuickAction(action) {
 
     interviewState.suggestedJobs = sortedJobs;
 
+    // メインカラムの求人一覧を更新
+    const highlightMessages = {
+        'interview-culture-fit': 'カルチャーフィット順に並び替えました',
+        'interview-potential': 'ポテンシャル採用の可能性がある求人を表示しています',
+        'interview-urgent': '緊急度の高い順に並び替えました'
+    };
+    renderInterviewJobList(sortedJobs, highlightMessages[action]);
+
     const jobList = sortedJobs.map((j, i) =>
-        `${i + 1}. ** ${j.title}**（${j.company}）\n   💰 ${j.conditions?.salary || '-'} ・ ${j.conditions?.remote ? '🏠 リモート可' : '🏢 出社'} `
+        `${i + 1}. **${j.title}**（${j.company}）\n   💰 ${j.conditions?.salary || '-'} ・ ${j.conditions?.remote ? '🏠 リモート可' : '🏢 出社'}`
     ).join('\n');
 
     addChatMessage('user', getInterviewQuickActionLabel(action));
-    addChatMessage('ai', message + jobList + '\n\n「1番目を詳しく」「この求人を表示して」とお伝えください。');
+    addChatMessage('ai', message + jobList + '\n\n下の一覧が更新されました。クリックで詳細を確認できます。');
 }
 
 function getInterviewQuickActionLabel(action) {
@@ -3246,20 +3337,53 @@ async function handleInterviewAiChat(message) {
         }
     }
 
+    // 並び替え・絞り込みリクエスト
+    if (lowerMsg.includes('リモート') || lowerMsg.includes('在宅')) {
+        const jobs = storage.getJobs().filter(j => j.conditions?.remote);
+        const sorted = jobs.slice(0, 5).map((j, i) => ({ ...j, candidateMatchScore: 70 + i * 5 }));
+        interviewState.suggestedJobs = sorted;
+        renderInterviewJobList(sorted, 'リモート可能な求人に絞り込みました');
+        return `🏠 リモート可能な求人に絞り込みました。\n\n下の一覧に${sorted.length}件表示しています。`;
+    }
+
+    if (lowerMsg.includes('年収') && (lowerMsg.includes('高い') || lowerMsg.includes('順'))) {
+        const jobs = [...(interviewState.suggestedJobs.length > 0 ? interviewState.suggestedJobs : storage.getJobs())];
+        const sorted = jobs.sort((a, b) => {
+            const getSalary = (j) => parseInt((j.conditions?.salary || '0').replace(/[^0-9]/g, '')) || 0;
+            return getSalary(b) - getSalary(a);
+        }).slice(0, 5);
+        interviewState.suggestedJobs = sorted;
+        renderInterviewJobList(sorted, '年収の高い順に並び替えました');
+        return `💰 年収の高い順に並び替えました。\n\n下の一覧をご確認ください。`;
+    }
+
+    if (lowerMsg.includes('急募') || lowerMsg.includes('緊急')) {
+        const jobs = storage.getJobs().sort((a, b) => (b.isUrgent ? 1 : 0) - (a.isUrgent ? 1 : 0)).slice(0, 5);
+        const scored = jobs.map((j, i) => ({ ...j, candidateMatchScore: j.isUrgent ? 90 : 70 - i * 5 }));
+        interviewState.suggestedJobs = scored;
+        renderInterviewJobList(scored, '急募求人を優先表示しています');
+        return `🔥 急募の求人を優先表示しました。\n\n採用ニーズが高く、スピード感を持って進められる求人です。`;
+    }
+
+    if (lowerMsg.includes('カルチャー') || lowerMsg.includes('フィット')) {
+        handleInterviewQuickAction('interview-culture-fit');
+        return '';  // handleInterviewQuickActionでチャットメッセージが追加されるため空を返す
+    }
+
     // 代替提案ロジック
     if (lowerMsg.includes('他に') || lowerMsg.includes('別の') || lowerMsg.includes('もっと')) {
         updateInterviewJobSuggestions();
-        return '他の求人候補を探しました。上の提案一覧をご確認ください。';
+        return '他の求人候補を探しました。下の一覧をご確認ください。';
     }
 
     // 年収に関する質問
     if (lowerMsg.includes('年収') && candidate) {
         const currentSalary = candidate.currentAnnualIncome || 500;
-        return `💰 ** ${candidate.name} さんの年収提案アドバイス **\n\n推奨提示額: ${currentSalary + 30}〜${currentSalary + 80} 万円\n\n現年収${currentSalary} 万円を下回る提示は避け、成長環境や裁量といった非金銭面もアピールしましょう。`;
+        return `💰 **${candidate.name}さんの年収提案アドバイス**\n\n推奨提示額: ${currentSalary + 30}〜${currentSalary + 80}万円\n\n現年収${currentSalary}万円を下回る提示は避け、成長環境や裁量といった非金銭面もアピールしましょう。`;
     }
 
     // デフォルト応答
-    return `ご質問ありがとうございます。\n\n${candidate ? `${candidate.name}さんに関して` : '候補者を紐付けると'}、より具体的なアドバイスが可能です。\n\n💡 例えば：\n・「カルチャーフィットする求人は？」\n・「1番目の求人を詳しく見せて」\n・「年収はいくらで提示すべき？」`;
+    return `ご質問ありがとうございます。\n\n${candidate ? `${candidate.name}さんに関して` : '候補者を紐付けると'}、より具体的なアドバイスが可能です。\n\n💡 例えば：\n・「リモート可能な求人だけ見せて」\n・「年収が高い順に並べて」\n・「急募の求人を優先して」\n・「1番目の求人を詳しく見せて」`;
 }
 
 // メインカラムに求人を表示（UI連動の核心）
@@ -3270,7 +3394,7 @@ function displaySuggestedJobInMain(job) {
     const content = document.getElementById('interviewSuggestedJobContent');
 
     content.innerHTML = `
-    < div style = "display: flex; gap: var(--space-4); align-items: flex-start;" >
+        <div style="display: flex; gap: var(--space-4); align-items: flex-start;">
             <div style="flex: 1;">
                 <h3 style="margin-bottom: var(--space-2);">${escapeHtml(job.title)}</h3>
                 <p style="font-size: var(--font-size-sm); color: var(--text-secondary); margin-bottom: var(--space-3);">${escapeHtml(job.company)}</p>
@@ -3287,7 +3411,7 @@ function displaySuggestedJobInMain(job) {
                 <div class="badge-score" style="font-size: 1.5rem;">${job.candidateMatchScore || 80}%</div>
                 <p style="font-size: var(--font-size-xs); color: var(--text-muted);">マッチ度</p>
             </div>
-        </div >
+        </div>
     `;
 
     card.style.display = 'block';
