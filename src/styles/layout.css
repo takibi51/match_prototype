@@ -295,8 +295,8 @@
     border-radius: var(--radius-lg);
     color: var(--text-primary);
     resize: none;
-    min-height: 44px;
-    max-height: 120px;
+    min-height: 80px;
+    max-height: 150px;
 }
 
 .chat-input:focus {
